@@ -1,10 +1,13 @@
 # OziExplorer Waypoint Builder
 
+[![CI](https://github.com/kotomoran/ozi-wpt-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/kotomoran/ozi-wpt-builder/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Настольное приложение для Windows для ведения файлов путевых точек
 OziExplorer (`.wpt`), быстрого ввода координат и работы с OziExplorer
 через `OziAPI.dll`.
 
-Текущая версия: **1.0.0**. Версия отображается в заголовке главного окна;
+Текущая версия: **1.0.1**. Версия отображается в заголовке главного окна;
 история изменений ведётся в [CHANGELOG.md](CHANGELOG.md).
 
 ## Возможности
@@ -28,7 +31,8 @@ OziExplorer (`.wpt`), быстрого ввода координат и рабо
 - Python 3.12 (используется только стандартная библиотека, включая
   `tkinter`; устанавливать дополнительные Python-пакеты не нужно);
 - OziExplorer — для запуска и интеграции;
-- `OziAPI.dll` — для добавления точек в уже запущенный OziExplorer.
+- `OziAPI.dll` — для добавления точек в уже запущенный OziExplorer;
+  скачать на [странице OziAPI](https://www.oziexplorer4.com/oziapi/oziapi.html).
 
 ## Запуск
 
@@ -42,7 +46,8 @@ python ozi_wpt_builder.py
 ### OziAPI.dll
 
 `OziAPI.dll` — сторонняя 32-битная библиотека OziExplorer, поэтому она
-не входит в репозиторий по умолчанию. Положите её рядом с
+не входит в репозиторий. Скачайте её на странице
+[OziAPI](https://www.oziexplorer4.com/oziapi/oziapi.html) и положите рядом с
 `ozi_wpt_builder.py` (или в папку OziExplorer). Приложение также ищет DLL
 по переменной окружения `OZIAPI_DLL`.
 
@@ -58,3 +63,22 @@ python ozi_wpt_builder.py
 - Перед выпуском новой версии нужно изменить `APP_VERSION` и добавить
   раздел в [CHANGELOG.md](CHANGELOG.md).
 - Версия в заголовке окна формируется автоматически из `APP_VERSION`.
+
+## Проверка кода
+
+При push и pull request в GitHub Actions запускается
+[workflow CI](.github/workflows/ci.yml): `ruff check`,
+`ruff format --check` и компиляция `ozi_wpt_builder.py`.
+
+Локально те же проверки можно выполнить так:
+
+```powershell
+python -m pip install ruff==0.15.13
+ruff check .
+ruff format --check .
+python -m py_compile ozi_wpt_builder.py
+```
+
+## Лицензия
+
+Проект распространяется под лицензией MIT — см. [LICENSE](LICENSE).

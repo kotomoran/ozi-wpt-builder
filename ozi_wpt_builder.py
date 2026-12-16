@@ -36,7 +36,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 
 APP_TITLE = "OziExplorer — быстрый ввод путевых точек"
 # При выпуске новой версии поднимите APP_VERSION и добавьте запись в CHANGELOG.md.
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 WPT_FILE_HEADER = "OziExplorer Waypoint File Version 1.1"
 DEFAULT_DATUM = "WGS 84"
 DEFAULT_ENCODING = "cp1251"
@@ -94,6 +94,7 @@ OZI_EXE_CANDIDATES: tuple[str, ...] = (
 
 OZI_API_DLL_NAME = "OziAPI.dll"
 OZI_API_ENV = "OZIAPI_DLL"
+OZI_API_DOWNLOAD_URL = "https://www.oziexplorer4.com/oziapi/oziapi.html"
 OZI_API_TIMEOUT_MS = 5000
 
 DEFAULT_WAYPOINT_FIELDS: tuple[str, ...] = (
@@ -2599,7 +2600,9 @@ class OziWaypointApp:
             messagebox.showerror(
                 "OziAPI.dll не найдена",
                 (
-                    "Положите OziAPI.dll рядом с приложением или в папку "
+                    "Скачайте OziAPI.dll на странице:\n"
+                    f"{OZI_API_DOWNLOAD_URL}\n\n"
+                    "Положите её рядом с приложением или в папку "
                     "OziExplorer, либо задайте путь в переменной окружения "
                     f"{OZI_API_ENV}."
                 ),
