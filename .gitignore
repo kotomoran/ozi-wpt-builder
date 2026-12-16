@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ruff_cache/
+.pytest_cache/
+
+# Архивы и локальные сборки
+*.7z
+oziapi_dll.zip
+PSTools.zip
+
+# Локальные данные
+waypoints.wpt
+
+# Сторонние файлы и примеры, не входящие в исходники приложения
+OziAPI.dll
+delphi/
+poimt2ozi_api.py
