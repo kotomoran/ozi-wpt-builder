@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 # ---------------------------------------------------------------------------
 # Константы
@@ -36,11 +36,26 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 
 APP_TITLE = "OziExplorer — быстрый ввод путевых точек"
 # При выпуске новой версии поднимите APP_VERSION и добавьте запись в CHANGELOG.md.
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 WPT_FILE_HEADER = "OziExplorer Waypoint File Version 1.1"
 DEFAULT_DATUM = "WGS 84"
 DEFAULT_ENCODING = "cp1251"
 DEFAULT_POINT_COLOR = "#000000"
+MAP_DISPLAY_FORMAT = 3
+
+POINT_COLOR_CHOICES: tuple[tuple[str, str], ...] = (
+    ("Красный", "#FF0000"),
+    ("Жёлтый", "#FFFF00"),
+    ("Зелёный", "#00FF00"),
+    ("Синий", "#0000FF"),
+    ("Чёрный", "#000000"),
+    ("Белый", "#FFFFFF"),
+    ("Оранжевый", "#FFA500"),
+)
+POINT_COLOR_BY_LABEL: Dict[str, str] = dict(POINT_COLOR_CHOICES)
+POINT_COLOR_LABELS: Dict[str, str] = {
+    color: label for label, color in POINT_COLOR_CHOICES
+}
 
 
 def app_window_title(file_name: Optional[str] = None) -> str:
@@ -105,7 +120,7 @@ DEFAULT_WAYPOINT_FIELDS: tuple[str, ...] = (
     "0",  # 5 - дата
     "1",  # 6 - символ
     "1",  # 7 - статус
-    "0",  # 8 - формат отображения
+    "3",  # 8 - формат отображения (Map Display Format)
     "0",  # 9 - цвет переднего плана
     "65535",  # 10 - цвет фона
     "",  # 11 - описание
@@ -194,6 +209,12 @@ def normalize_hex_color(value: Any) -> str:
     return "#" + text.upper()
 
 
+def point_color_label(value: Any) -> str:
+    """Человекочитаемое название цвета или строка для нестандартного цвета."""
+    color = normalize_hex_color(value)
+    return POINT_COLOR_LABELS.get(color, f"Другой ({color})")
+
+
 def hex_to_ozi_color(value: str) -> int:
     """#RRGGBB -> TColor OziExplorer (0x00BBGGRR)."""
     color = normalize_hex_color(value).lstrip("#")
@@ -268,9 +289,189 @@ def _waypoint_record_fields(
     fields[1] = sanitize_wpt_text(waypoint.name) or f"WP_{index:03d}"
     fields[2] = format_coordinate_dd(waypoint.latitude)
     fields[3] = format_coordinate_dd(waypoint.longitude)
+    fields[7] = str(MAP_DISPLAY_FORMAT)
     fields[8] = str(hex_to_ozi_color(waypoint.color))
     fields[10] = sanitize_wpt_text(waypoint.description)
     return fields
+
+
+APP_MERGE_FIELDS = frozenset({1, 2, 3, 8, 10})
+
+
+def waypoint_merge_key(waypoint: Waypoint) -> tuple[str, str, str]:
+    """Ключ сопоставления точки при объединении с внешними изменениями."""
+    return (
+        waypoint.name.strip(),
+        format_coordinate_dd(waypoint.latitude),
+        format_coordinate_dd(waypoint.longitude),
+    )
+
+
+def _index_waypoint_occurrences(
+    waypoints: Sequence[Waypoint],
+) -> Dict[tuple[str, str, str, int], Waypoint]:
+    counts: Dict[tuple[str, str, str], int] = {}
+    indexed: Dict[tuple[str, str, str, int], Waypoint] = {}
+    for waypoint in waypoints:
+        base = waypoint_merge_key(waypoint)
+        occurrence = counts.get(base, 0)
+        counts[base] = occurrence + 1
+        indexed[(base[0], base[1], base[2], occurrence)] = waypoint
+    return indexed
+
+
+def _canonical_waypoint_fields(waypoint: Waypoint) -> tuple[str, ...]:
+    return tuple(field.strip() for field in _waypoint_record_fields(waypoint, 0))
+
+
+def waypoint_snapshot_signature(
+    waypoints: Sequence[Waypoint],
+) -> tuple[tuple[str, ...], ...]:
+    """Снимок точек для сравнения с файлом без учёта форматирования."""
+    return tuple(_canonical_waypoint_fields(waypoint) for waypoint in waypoints)
+
+
+def waypoint_from_fields(fields: Sequence[str], datum: str) -> Waypoint:
+    values = list(fields)
+    if len(values) < len(DEFAULT_WAYPOINT_FIELDS):
+        values.extend(DEFAULT_WAYPOINT_FIELDS[len(values) :])
+    values[0] = "0"
+    values[7] = str(MAP_DISPLAY_FORMAT)
+    try:
+        latitude = float(values[2].strip())
+        longitude = float(values[3].strip())
+    except ValueError as exc:
+        raise ValueError(
+            "Некорректные координаты в объединённой записи точки."
+        ) from exc
+    return Waypoint(
+        name=values[1].strip(),
+        latitude=latitude,
+        longitude=longitude,
+        datum=datum,
+        description=values[10].strip(),
+        color=ozi_color_to_hex(values[8]),
+        raw_fields=tuple(values),
+    )
+
+
+def _merge_waypoint_records(
+    base: tuple[str, ...],
+    local: tuple[str, ...],
+    remote: tuple[str, ...],
+) -> tuple[str, ...]:
+    merged = list(local)
+    for index in range(1, len(merged)):
+        if index == 7:
+            continue
+        local_value = local[index]
+        base_value = base[index]
+        remote_value = remote[index]
+        if local_value == base_value:
+            merged[index] = remote_value
+        elif remote_value == base_value:
+            merged[index] = local_value
+        elif local_value == remote_value:
+            merged[index] = local_value
+        elif index in APP_MERGE_FIELDS:
+            merged[index] = local_value
+        else:
+            merged[index] = remote_value
+    merged[0] = "0"
+    merged[7] = str(MAP_DISPLAY_FORMAT)
+    return tuple(merged)
+
+
+def merge_waypoint_lists(
+    base: Sequence[Waypoint],
+    local: Sequence[Waypoint],
+    remote: Sequence[Waypoint],
+    datum: str,
+) -> List[Waypoint]:
+    """
+    Объединяет точки по трём состояниям: база, текущая таблица, файл на диске.
+
+    Новые точки из файла сохраняются, внешние изменения параметров
+    переносятся в таблицу. Если одна сторона удалила точку, а другая
+    изменила её, изменённая точка сохраняется.
+    """
+    base_index = _index_waypoint_occurrences(base)
+    local_index = _index_waypoint_occurrences(local)
+    remote_index = _index_waypoint_occurrences(remote)
+
+    result_by_key: Dict[tuple[str, str, str, int], Waypoint] = {}
+    for key in set(local_index) | set(remote_index):
+        base_waypoint = base_index.get(key)
+        local_waypoint = local_index.get(key)
+        remote_waypoint = remote_index.get(key)
+
+        if base_waypoint is None:
+            if local_waypoint is not None:
+                result_by_key[key] = local_waypoint
+            elif remote_waypoint is not None:
+                result_by_key[key] = replace(remote_waypoint, datum=datum)
+            continue
+
+        base_record = _canonical_waypoint_fields(base_waypoint)
+        local_record = (
+            _canonical_waypoint_fields(local_waypoint)
+            if local_waypoint is not None
+            else None
+        )
+        remote_record = (
+            _canonical_waypoint_fields(remote_waypoint)
+            if remote_waypoint is not None
+            else None
+        )
+
+        if local_record is None and remote_record is None:
+            continue
+        if local_record is None:
+            if remote_record == base_record:
+                continue
+            if remote_waypoint is None:
+                continue
+            result_by_key[key] = replace(remote_waypoint, datum=datum)
+            continue
+        if remote_record is None:
+            if local_record == base_record:
+                continue
+            if local_waypoint is None:
+                continue
+            result_by_key[key] = local_waypoint
+            continue
+
+        if local_record == remote_record:
+            if local_waypoint is None:
+                continue
+            result_by_key[key] = local_waypoint
+        elif local_record == base_record:
+            if remote_waypoint is None:
+                continue
+            result_by_key[key] = replace(remote_waypoint, datum=datum)
+        elif remote_record == base_record:
+            if local_waypoint is None:
+                continue
+            result_by_key[key] = local_waypoint
+        else:
+            merged_record = _merge_waypoint_records(
+                base_record,
+                local_record,
+                remote_record,
+            )
+            result_by_key[key] = waypoint_from_fields(merged_record, datum)
+
+    result: List[Waypoint] = []
+    seen: set[tuple[str, str, str, int]] = set()
+    for key in local_index:
+        if key in result_by_key and key not in seen:
+            result.append(result_by_key[key])
+            seen.add(key)
+    for key in remote_index:
+        if key in result_by_key and key not in seen:
+            result.append(result_by_key[key])
+            seen.add(key)
+    return result
 
 
 def build_wpt_content(waypoints: Sequence[Waypoint], datum: str) -> str:
@@ -1258,17 +1459,22 @@ class OziWaypointApp:
         self.encoding_var = tk.StringVar(value=DEFAULT_ENCODING)
         self.name_var = tk.StringVar()
         self.description_var = tk.StringVar()
-        self.point_color_var = tk.StringVar(value=DEFAULT_POINT_COLOR)
+        self.point_color_var = tk.StringVar(
+            value=point_color_label(self._default_color_hex)
+        )
+        self._form_color_hex = self._default_color_hex
 
         self.waypoints: Dict[str, Waypoint] = {}
         self._next_row_id = 1
         self._current_file: Optional[Path] = None
+        self._file_baseline: List[Waypoint] = []
         self._editing_item_id: Optional[str] = None
         self._file_datum = DEFAULT_DATUM
         self._api_busy = False
         self._api_queue = queue.Queue()
         self._api_sent_names: set[str] = set()
         self._tree_tags: set[str] = set()
+        self._last_save_merged_external = False
 
         self._build_ui()
         self._bind_shortcuts()
@@ -1283,7 +1489,7 @@ class OziWaypointApp:
 
         self._update_minimum_width()
         self._update_count()
-        self._set_color(DEFAULT_POINT_COLOR)
+        self._set_color(self._default_color_hex, remember=False)
         self._refresh_action_buttons()
         self._update_ozi_path_label()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -1349,9 +1555,18 @@ class OziWaypointApp:
         self._configured_ozi_exe = (
             str(configured).strip().strip('"') if configured else ""
         )
+        configured_color = normalize_hex_color(
+            self._config.get("point_color", DEFAULT_POINT_COLOR)
+        )
+        self._default_color_hex = (
+            configured_color
+            if configured_color in POINT_COLOR_LABELS
+            else DEFAULT_POINT_COLOR
+        )
 
     def _save_config(self) -> None:
         self._config["ozi_exe"] = self._configured_ozi_exe
+        self._config["point_color"] = self._default_color_hex
         try:
             CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(CONFIG_FILE, "w", encoding="utf-8") as file:
@@ -1359,7 +1574,7 @@ class OziWaypointApp:
         except OSError as exc:
             messagebox.showwarning(
                 "Настройки",
-                f"Не удалось сохранить путь к OziExp.exe:\n{exc}",
+                f"Не удалось сохранить настройки:\n{exc}",
                 parent=self.root,
             )
 
@@ -1567,24 +1782,28 @@ class OziWaypointApp:
         ttk.Label(attributes, text="Цвет:").grid(
             row=0, column=4, sticky="w", padx=(18, 4)
         )
+        self.color_combo = ttk.Combobox(
+            attributes,
+            textvariable=self.point_color_var,
+            values=[label for label, _color in POINT_COLOR_CHOICES],
+            state="readonly",
+            width=14,
+        )
+        self.color_combo.grid(row=0, column=5, sticky="w")
+        self.color_combo.bind(
+            "<<ComboboxSelected>>",
+            self._on_color_selected,
+        )
+
         self.color_swatch = tk.Canvas(
             attributes,
             width=20,
             height=20,
             highlightthickness=1,
             highlightbackground="#9ca3af",
-            cursor="hand2",
             bg=DEFAULT_POINT_COLOR,
         )
-        self.color_swatch.grid(row=0, column=5, sticky="w")
-        self.color_swatch.bind("<Button-1>", lambda _event: self._choose_color())
-
-        self.color_button = ttk.Button(
-            attributes,
-            text="Выбрать…",
-            command=self._choose_color,
-        )
-        self.color_button.grid(row=0, column=6, sticky="w", padx=(4, 0))
+        self.color_swatch.grid(row=0, column=6, sticky="w", padx=(6, 0))
 
         self.color_hex_label = ttk.Label(
             attributes,
@@ -1944,6 +2163,8 @@ class OziWaypointApp:
         self.encoding_var.set(encoding)
         self._api_sent_names.clear()
         self._set_model(waypoints)
+        self._file_baseline = list(waypoints)
+        self._last_save_merged_external = False
         self._editing_item_id = None
         self._clear_inputs_after_add()
         self._update_file_display()
@@ -1975,6 +2196,8 @@ class OziWaypointApp:
         self.encoding_var.set(encoding)
         self._api_sent_names.clear()
         self._set_model([])
+        self._file_baseline = []
+        self._last_save_merged_external = False
         self._editing_item_id = None
         self._clear_inputs_after_add()
         self._update_file_display()
@@ -2032,9 +2255,37 @@ class OziWaypointApp:
             return False
 
         try:
+            _remote_datum, remote_points, _remote_encoding = read_wpt_file(
+                self._current_file
+            )
+        except FileNotFoundError:
+            remote_points = list(self._file_baseline)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(
+                "Ошибка чтения файла",
+                (
+                    f"Не удалось прочитать файл перед сохранением:\n"
+                    f"{self._current_file}\n\n{exc}"
+                ),
+                parent=self.root,
+            )
+            return False
+
+        local_points = self._ordered_waypoints()
+        remote_changed = waypoint_snapshot_signature(
+            remote_points
+        ) != waypoint_snapshot_signature(self._file_baseline)
+        merged_points = merge_waypoint_lists(
+            self._file_baseline,
+            local_points,
+            remote_points,
+            self._file_datum,
+        )
+
+        try:
             write_wpt_file(
                 self._current_file,
-                self._ordered_waypoints(),
+                merged_points,
                 self._file_datum,
                 self._get_encoding(),
             )
@@ -2046,6 +2297,13 @@ class OziWaypointApp:
             )
             return False
 
+        self._file_baseline = list(merged_points)
+        self._last_save_merged_external = remote_changed
+        if remote_changed:
+            self._api_sent_names.update(waypoint.name for waypoint in merged_points)
+        if merged_points != local_points:
+            self._set_model(merged_points)
+
         if show_message:
             self._show_saved_message()
         return True
@@ -2053,14 +2311,17 @@ class OziWaypointApp:
     def _show_saved_message(self) -> None:
         if self._current_file is None:
             return
+        message = (
+            f"Файл:\n{self._current_file}\n\n"
+            f"Точек: {len(self.waypoints)}\n"
+            f"Датум: {self._file_datum}\n"
+            f"Кодировка: {self._get_encoding()}"
+        )
+        if self._last_save_merged_external:
+            message += "\n\nВнешние изменения файла объединены с таблицей."
         messagebox.showinfo(
             "Файл сохранён",
-            (
-                f"Файл:\n{self._current_file}\n\n"
-                f"Точек: {len(self.waypoints)}\n"
-                f"Датум: {self._file_datum}\n"
-                f"Кодировка: {self._get_encoding()}"
-            ),
+            message,
             parent=self.root,
         )
 
@@ -2119,7 +2380,7 @@ class OziWaypointApp:
         self.delete_button.configure(state="normal" if normal else "disabled")
         self.open_file_button.configure(state="normal" if normal else "disabled")
         self.create_file_button.configure(state="normal" if normal else "disabled")
-        self.color_button.configure(state="normal" if not busy else "disabled")
+        self.color_combo.configure(state="readonly" if not busy else "disabled")
         self.datum_combo.configure(state="normal" if normal else "disabled")
         self.encoding_combo.configure(state="readonly" if normal else "disabled")
 
@@ -2218,22 +2479,21 @@ class OziWaypointApp:
                 return item_id
         return None
 
-    def _set_color(self, value: Any) -> None:
+    def _set_color(self, value: Any, remember: bool = False) -> None:
         color = normalize_hex_color(value)
-        self.point_color_var.set(color)
+        self._form_color_hex = color
+        self.point_color_var.set(point_color_label(color))
         self.color_swatch.configure(bg=color)
         self.color_hex_label.configure(text=color)
+        if remember:
+            self._default_color_hex = color
+            self._config["point_color"] = color
+            self._save_config()
 
-    def _choose_color(self) -> None:
-        if self._api_busy:
-            return
-        _rgb, color = colorchooser.askcolor(
-            color=self.point_color_var.get(),
-            title="Цвет точки",
-            parent=self.root,
-        )
-        if color:
-            self._set_color(color)
+    def _on_color_selected(self, _event: Optional[tk.Event] = None) -> None:
+        color = POINT_COLOR_BY_LABEL.get(self.point_color_var.get())
+        if color is not None:
+            self._set_color(color, remember=True)
 
     def _parse_current_point(
         self,
@@ -2262,7 +2522,7 @@ class OziWaypointApp:
             name = self._next_auto_name()
 
         description = self.description_var.get().strip()
-        color = normalize_hex_color(self.point_color_var.get())
+        color = self._form_color_hex
         duplicate_item = self._find_duplicate(
             name,
             latitude,
@@ -2392,7 +2652,7 @@ class OziWaypointApp:
         self._editing_item_id = item_id
         self.name_var.set(waypoint.name)
         self.description_var.set(waypoint.description)
-        self._set_color(waypoint.color)
+        self._set_color(waypoint.color, remember=False)
         self.lat_input.set_mode(FORMAT_DD)
         self.lon_input.set_mode(FORMAT_DD)
         self.lat_input.set_dd_value(waypoint.latitude)
@@ -2435,7 +2695,7 @@ class OziWaypointApp:
     def _clear_inputs_after_add(self) -> None:
         self.name_var.set("")
         self.description_var.set("")
-        self._set_color(DEFAULT_POINT_COLOR)
+        self._set_color(self._default_color_hex, remember=False)
         self.lat_input.clear()
         self.lon_input.clear()
         self.name_entry.focus_set()
