@@ -6,7 +6,7 @@ OziExplorer Waypoint Builder.
 Десктопное приложение (только стандартная библиотека Python + tkinter/ttk)
 для ведения файла путевых точек OziExplorer Waypoint File Version 1.1:
 выбор/создание файла, быстрый ввод координат, редактирование точек,
-выбор цвета, запуск OziExplorer с файлом и добавление точек в уже
+выбор цвета плашки, запуск OziExplorer с файлом и добавление точек в уже
 запущенный OziExplorer через OziAPI.dll.
 
 Запуск:
@@ -36,18 +36,19 @@ from tkinter import filedialog, messagebox, ttk
 
 APP_TITLE = "OziExplorer — быстрый ввод путевых точек"
 # При выпуске новой версии поднимите APP_VERSION и добавьте запись в CHANGELOG.md.
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 WPT_FILE_HEADER = "OziExplorer Waypoint File Version 1.1"
 DEFAULT_DATUM = "WGS 84"
 DEFAULT_ENCODING = "cp1251"
-DEFAULT_POINT_COLOR = "#000000"
+# Цвет плашки (фона) точки по умолчанию — жёлтый, как в OziExplorer.
+DEFAULT_POINT_COLOR = "#FFFF00"
 MAP_DISPLAY_FORMAT = 3
 
 POINT_COLOR_CHOICES: tuple[tuple[str, str], ...] = (
     ("Красный", "#FF0000"),
     ("Жёлтый", "#FFFF00"),
     ("Зелёный", "#00FF00"),
-    ("Синий", "#0000FF"),
+    ("Синий", "#1B72D1"),
     ("Чёрный", "#000000"),
     ("Белый", "#FFFFFF"),
     ("Оранжевый", "#FFA500"),
@@ -155,7 +156,7 @@ CONFIG_FILE = (
 
 @dataclass(frozen=True)
 class Waypoint:
-    """Одна путевая точка."""
+    """Одна путевая точка; color — цвет плашки (фона) в #RRGGBB."""
 
     name: str
     latitude: float
@@ -249,14 +250,14 @@ def tint_hex_color(value: str, factor: float = 0.82) -> str:
     return f"#{red:02X}{green:02X}{blue:02X}"
 
 
-def waypoint_background_color(waypoint: Waypoint) -> int:
-    """Цвет фона точки из исходной записи .wpt."""
-    if len(waypoint.raw_fields) > 9:
+def waypoint_foreground_color(waypoint: Waypoint) -> int:
+    """Цвет текста (foreground) точки из исходной записи .wpt."""
+    if len(waypoint.raw_fields) > 8:
         try:
-            return int(waypoint.raw_fields[9].strip())
+            return int(waypoint.raw_fields[8].strip())
         except ValueError:
             pass
-    return 65535
+    return 0
 
 
 def waypoint_identity_matches(
@@ -290,12 +291,12 @@ def _waypoint_record_fields(
     fields[2] = format_coordinate_dd(waypoint.latitude)
     fields[3] = format_coordinate_dd(waypoint.longitude)
     fields[7] = str(MAP_DISPLAY_FORMAT)
-    fields[8] = str(hex_to_ozi_color(waypoint.color))
+    fields[9] = str(hex_to_ozi_color(waypoint.color))
     fields[10] = sanitize_wpt_text(waypoint.description)
     return fields
 
 
-APP_MERGE_FIELDS = frozenset({1, 2, 3, 8, 10})
+APP_MERGE_FIELDS = frozenset({1, 2, 3, 9, 10})
 
 
 def waypoint_merge_key(waypoint: Waypoint) -> tuple[str, str, str]:
@@ -350,7 +351,7 @@ def waypoint_from_fields(fields: Sequence[str], datum: str) -> Waypoint:
         longitude=longitude,
         datum=datum,
         description=values[10].strip(),
-        color=ozi_color_to_hex(values[8]),
+        color=ozi_color_to_hex(values[9]),
         raw_fields=tuple(values),
     )
 
@@ -656,7 +657,7 @@ def read_wpt_file(path: os.PathLike[str] | str) -> tuple[str, List[Waypoint], st
 
         name = fields[1].strip()
         description = fields[10].strip() if len(fields) > 10 else ""
-        color = ozi_color_to_hex(fields[8]) if len(fields) > 8 else DEFAULT_POINT_COLOR
+        color = ozi_color_to_hex(fields[9]) if len(fields) > 9 else DEFAULT_POINT_COLOR
 
         waypoints.append(
             Waypoint(
@@ -1009,8 +1010,8 @@ def send_waypoints_via_ozi_api(
                 "lat": waypoint.latitude,
                 "lon": waypoint.longitude,
                 "datum": sanitize_wpt_text(waypoint.datum) or DEFAULT_DATUM,
-                "fore_color": hex_to_ozi_color(waypoint.color),
-                "back_color": waypoint_background_color(waypoint),
+                "fore_color": waypoint_foreground_color(waypoint),
+                "back_color": hex_to_ozi_color(waypoint.color),
             }
         )
 
@@ -1779,7 +1780,7 @@ class OziWaypointApp:
         )
         self.description_entry.grid(row=0, column=3, sticky="ew")
 
-        ttk.Label(attributes, text="Цвет:").grid(
+        ttk.Label(attributes, text="Цвет плашки:").grid(
             row=0, column=4, sticky="w", padx=(18, 4)
         )
         self.color_combo = ttk.Combobox(
@@ -1882,7 +1883,7 @@ class OziWaypointApp:
         self.tree.heading("lat", text="Широта (DD)", anchor="center")
         self.tree.heading("lon", text="Долгота (DD)", anchor="center")
         self.tree.heading("datum", text="Датум", anchor="w")
-        self.tree.heading("color", text="Цвет", anchor="center")
+        self.tree.heading("color", text="Плашка", anchor="center")
         self.tree.heading("description", text="Описание", anchor="w")
 
         self.tree.column("name", width=150, minwidth=100, anchor="w", stretch=False)
